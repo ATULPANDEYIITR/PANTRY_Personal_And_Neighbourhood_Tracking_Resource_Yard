@@ -1,6 +1,7 @@
 """Runtime configuration loaded from environment variables."""
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +12,7 @@ class Settings:
     database_path: str = "data/pantry.sqlite3"
     environment: str = "development"
     api_token: str | None = None
+    household_tokens: dict[str, str] | None = None
     max_request_bytes: int = 1_048_576
     host: str = "127.0.0.1"
     port: int = 8000
@@ -19,8 +21,18 @@ class Settings:
     def from_environment(cls) -> "Settings":
         environment = os.getenv("PANTRY_ENV", "development").strip().lower()
         token = os.getenv("PANTRY_API_TOKEN") or None
-        if environment == "production" and not token:
-            raise ValueError("PANTRY_API_TOKEN is required when PANTRY_ENV=production")
+        raw_household_tokens = os.getenv("PANTRY_HOUSEHOLD_TOKENS", "")
+        try:
+            household_tokens = json.loads(raw_household_tokens) if raw_household_tokens else {}
+        except json.JSONDecodeError as exc:
+            raise ValueError("PANTRY_HOUSEHOLD_TOKENS must be a JSON object") from exc
+        if not isinstance(household_tokens, dict) or any(
+            not isinstance(key, str) or not key.strip() or not isinstance(value, str) or len(value) < 16
+            for key, value in household_tokens.items()
+        ):
+            raise ValueError("PANTRY_HOUSEHOLD_TOKENS must map household IDs to tokens of at least 16 characters")
+        if environment == "production" and not token and not household_tokens:
+            raise ValueError("PANTRY_API_TOKEN or PANTRY_HOUSEHOLD_TOKENS is required in production")
         try:
             max_bytes = int(os.getenv("PANTRY_MAX_REQUEST_BYTES", "1048576"))
             port = int(os.getenv("PANTRY_PORT", "8000"))
@@ -37,6 +49,7 @@ class Settings:
             database_path=database_path,
             environment=environment,
             api_token=token,
+            household_tokens=household_tokens,
             max_request_bytes=max_bytes,
             host=os.getenv("PANTRY_HOST", "127.0.0.1"),
             port=port,
