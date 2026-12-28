@@ -368,4 +368,4 @@ class ProjectService:
         return {"id": record.id, **record.data}
 
     def list(self) -> list[dict[str, Any]]:
-        return [{"id": record.id, **record.data} for record in self._records.values()}
+        return [{"id": record.id, **record.data} for record in self._records.values()]
