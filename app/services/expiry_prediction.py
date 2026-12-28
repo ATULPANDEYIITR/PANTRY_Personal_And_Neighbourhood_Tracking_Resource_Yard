@@ -1,19 +1,23 @@
-﻿"""expiry_prediction module for PANTRY_Personal_And_Neighbourhood_Tracking_Resource_Yard.
-
-Project purpose: Helps households track pantry supplies, expiry dates and frequently used ingredients, while optionally sharing surplus food with nearby community groups.
-
-This module is an extension point for the domain capability represented by
-its filename. Keep business rules here and expose stable functions to the
-service layer. Validate inputs at module boundaries.
-"""
+"""Explainable expiry prioritisation; this is rules-based, not an ML forecast."""
 from __future__ import annotations
 
-def validate_payload(payload: dict) -> dict:
-    """Return a defensive copy of a non-empty mapping."""
-    if not isinstance(payload, dict) or not payload:
-        raise ValueError("payload must be a non-empty dictionary")
-    return dict(payload)
+from datetime import date
+from typing import Any, Iterable
 
-def health_check() -> dict:
-    """Return a minimal status response."""
-    return {"module": "expiry_prediction", "status": "ok"}
+
+def rank_expiry_risk(items: Iterable[dict[str, Any]], *, today: date | None = None) -> list[dict[str, Any]]:
+    current = today or date.today()
+    ranked = []
+    for source in items:
+        item = dict(source)
+        expiry = item.get("expires_on")
+        if expiry:
+            days = (date.fromisoformat(expiry) - current).days
+            risk = "critical" if days < 0 else "high" if days <= 2 else "moderate" if days <= 7 else "low"
+        else:
+            days, risk = None, "unknown"
+        item["days_until_expiry"] = days
+        item["expiry_risk"] = risk
+        ranked.append(item)
+    return sorted(ranked, key=lambda item: (item["days_until_expiry"] is None,
+                                            item["days_until_expiry"] if item["days_until_expiry"] is not None else 999999))
