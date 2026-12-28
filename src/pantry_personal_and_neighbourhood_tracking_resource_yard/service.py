@@ -180,6 +180,8 @@ class PantryService:
         now = utc_now()
         with self.database.transaction() as connection:
             item = self._item_for_household(connection, item_id, household_id)
+            if item["expires_on"] and item["expires_on"] < date.today().isoformat():
+                raise ConflictError("expired items cannot be offered for sharing")
             if amount > item["quantity"]:
                 raise ConflictError("share quantity exceeds available stock")
             connection.execute(
@@ -249,6 +251,8 @@ class PantryService:
             if source is None:
                 raise ConflictError("source pantry item is no longer available")
             source_item = dict(source)
+            if source_item["expires_on"] and source_item["expires_on"] < date.today().isoformat():
+                raise ConflictError("expired items cannot be transferred")
             received_id = str(uuid4())
             connection.execute(
                 """INSERT INTO pantry_items
@@ -276,8 +280,8 @@ class PantryService:
             if row is None:
                 raise NotFoundError("share listing not found")
             listing = dict(row)
-            if listing["status"] != "open":
-                raise ConflictError("only open listings can be withdrawn")
+            if listing["status"] not in {"open", "reserved"}:
+                raise ConflictError("only open or reserved listings can be withdrawn")
             item = self._item_for_household(connection, listing["item_id"], household)
             quantity = round(item["quantity"] + listing["quantity"], 6)
             connection.execute("UPDATE pantry_items SET quantity = ?, version = version + 1, updated_at = ? WHERE id = ?",
@@ -285,7 +289,7 @@ class PantryService:
             item["quantity"] = quantity
             self._inventory_event(connection, item=item, event_type="share_released", delta=listing["quantity"],
                                   actor_id=actor_id, note="share listing withdrawn")
-            connection.execute("UPDATE share_listings SET status = 'withdrawn', updated_at = ? WHERE id = ?", (now, listing_id))
+            connection.execute("UPDATE share_listings SET status = 'withdrawn', claimed_by_household_id = NULL, updated_at = ? WHERE id = ?", (now, listing_id))
             self._audit(connection, household, actor_id, "share.withdrawn", "share_listing", listing_id,
                         {"quantity_returned": listing["quantity"]})
             return dict(connection.execute("SELECT * FROM share_listings WHERE id = ?", (listing_id,)).fetchone())

@@ -42,6 +42,11 @@ def test_health_and_inventory_api(tmp_path):
     item_id = created["item"]["id"]
     status, listing, _ = call_wsgi(app, "/api/v1/items")
     assert status == 200 and listing["items"][0]["id"] == item_id
+    status, detail, _ = call_wsgi(app, f"/api/v1/items/{item_id}")
+    assert status == 200 and detail["item"]["id"] == item_id
+    status, adjusted, _ = call_wsgi(app, f"/api/v1/items/{item_id}/adjustments", method="POST",
+                                   payload={"event_type": "consume", "quantity": 1})
+    assert status == 200 and adjusted["item"]["quantity"] == 1
     status, analytics, _ = call_wsgi(app, "/api/v1/analytics")
     assert status == 200 and analytics["item_lots"] == 1
 
@@ -90,3 +95,33 @@ def test_household_token_cannot_access_another_household(tmp_path):
     assert status == 200
     status, payload, _ = call_wsgi(app, "/api/v1/items", token="house-a-token-0123456789", household="house-b")
     assert status == 401 and payload["error"]["code"] == "unauthorized"
+
+
+
+def test_share_mutation_responses_do_not_expose_internal_listing_fields(tmp_path):
+    db = Database(str(tmp_path / "share-mutation.sqlite3"))
+    app = PantryApplication(PantryService(db), db, Settings(database_path=str(tmp_path / "share-mutation.sqlite3")))
+    status, created, _ = call_wsgi(app, "/api/v1/items", method="POST",
+                                   household="donor", payload={"name": "Apples", "quantity": 3, "unit": "kg"})
+    assert status == 201
+    status, listed, _ = call_wsgi(app, "/api/v1/shares", method="POST", household="donor",
+                                  payload={"item_id": created["item"]["id"], "quantity": 1,
+                                           "pickup_area": "Central market", "notes": "private contact data"})
+    assert status == 201
+    public_fields = {"household_id", "item_id", "notes", "claimed_by_household_id"}
+    assert not (public_fields & set(listed["listing"]))
+    listing_id = listed["listing"]["id"]
+    status, claimed, _ = call_wsgi(app, f"/api/v1/shares/{listing_id}/claim", method="POST", household="recipient")
+    assert status == 200 and claimed["listing"]["status"] == "reserved"
+    assert not (public_fields & set(claimed["listing"]))
+    status, fulfilled, _ = call_wsgi(app, f"/api/v1/shares/{listing_id}/fulfill", method="POST", household="recipient")
+    assert status == 200 and fulfilled["listing"]["status"] == "fulfilled"
+    assert not (public_fields & set(fulfilled["listing"]))
+
+
+def test_share_create_rejects_non_object_json(tmp_path):
+    db = Database(str(tmp_path / "share-validation.sqlite3"))
+    app = PantryApplication(PantryService(db), db, Settings(database_path=str(tmp_path / "share-validation.sqlite3")))
+    status, payload, _ = call_wsgi(app, "/api/v1/shares", method="POST", payload=[])
+    assert status == 400
+    assert payload["error"]["code"] == "invalid_request"

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 import pytest
 
 from pantry_personal_and_neighbourhood_tracking_resource_yard.service import ConflictError, NotFoundError
@@ -44,7 +46,7 @@ def test_inventory_adjustments_and_negative_stock_guard(service):
 
 
 def test_low_stock_and_expiry_reports(service):
-    item = make_item(service, name="Milk", quantity=1, expires_on="2026-12-29")
+    item = make_item(service, name="Milk", quantity=1, expires_on=(date.today() + timedelta(days=1)).isoformat())
     assert service.list_items("home-a", low_stock_only=True)[0]["id"] == item["id"]
     report = service.expiry_report("home-a", within_days=7)
     assert report[0]["expiry_status"] in {"expiring_soon", "expires_today"}
@@ -80,3 +82,23 @@ def test_withdrawing_open_listing_returns_reserved_stock(service):
     service.withdraw_share_listing(listing["id"], "home-a")
     assert service.get_item("home-a", item["id"])["quantity"] == 4
     assert service.list_share_listings(status="withdrawn")[0]["status"] == "withdrawn"
+
+
+
+def test_expired_stock_cannot_be_shared(service):
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    item = make_item(service, expires_on=yesterday)
+    with pytest.raises(ConflictError, match="expired items"):
+        service.create_share_listing("home-a", item["id"], quantity=1, pickup_area="Community centre")
+
+
+def test_donor_can_withdraw_reserved_listing_and_restore_stock(service):
+    item = make_item(service)
+    listing = service.create_share_listing("home-a", item["id"], quantity=1, pickup_area="Community centre")
+    service.claim_share_listing(listing["id"], "home-b")
+    withdrawn = service.withdraw_share_listing(listing["id"], "home-a")
+    assert withdrawn["status"] == "withdrawn"
+    assert withdrawn["claimed_by_household_id"] is None
+    assert service.get_item("home-a", item["id"])["quantity"] == 4
+    with pytest.raises(ConflictError):
+        service.fulfill_share_listing(listing["id"], "home-b")

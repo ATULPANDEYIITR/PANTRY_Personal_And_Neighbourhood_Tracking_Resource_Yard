@@ -20,6 +20,14 @@ class PantryApplication:
     def __init__(self, service: PantryService, database: Database, settings: Settings):
         if settings.environment == "production" and not settings.api_token and not settings.household_tokens:
             raise ValueError("production API requires PANTRY_API_TOKEN or household-scoped tokens")
+        if settings.api_token is not None and len(settings.api_token) < 16:
+            raise ValueError("PANTRY_API_TOKEN must contain at least 16 characters")
+        if settings.household_tokens is not None and any(
+            not isinstance(household, str) or not household.strip()
+            or not isinstance(token, str) or len(token) < 16
+            for household, token in settings.household_tokens.items()
+        ):
+            raise ValueError("household tokens require non-empty household IDs and tokens of at least 16 characters")
         self.service = service
         self.database = database
         self.settings = settings
@@ -54,6 +62,18 @@ class PantryApplication:
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ValueError("request body must contain valid UTF-8 JSON") from exc
 
+    def _read_object(self, environ: dict[str, Any]) -> dict[str, Any]:
+        payload = self._read_json(environ)
+        if not isinstance(payload, dict):
+            raise ValueError("request body must be a JSON object")
+        return payload
+
+    @staticmethod
+    def _public_share_listing(listing: dict[str, Any]) -> dict[str, Any]:
+        """Strip internal household, inventory, and private note fields from API responses."""
+        allowed = ("id", "item_name", "quantity", "unit", "pickup_area", "status", "created_at")
+        return {field: listing[field] for field in allowed if field in listing}
+
     def _household(self, environ: dict[str, Any]) -> str:
         value = environ.get("HTTP_X_HOUSEHOLD_ID", "")
         if not value.strip():
@@ -86,7 +106,7 @@ class PantryApplication:
         try:
             query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=False)
             household_id = None
-            if path.startswith("/api/v1/") and path != "/api/v1/shares":
+            if path.startswith("/api/v1/") and not (path == "/api/v1/shares" and method == "GET"):
                 household_id = self._household(environ)
             actor_id = f"household:{household_id}" if household_access else "service-admin" if global_access else "local-development"
 
@@ -97,16 +117,16 @@ class PantryApplication:
                     limit=int(query.get("limit", ["100"])[0]), offset=int(query.get("offset", ["0"])[0]))})
 
             if method == "POST" and path == "/api/v1/items":
-                item = self.service.create_item(household_id, self._read_json(environ), actor_id)
+                item = self.service.create_item(household_id, self._read_object(environ), actor_id)
                 return self._response(start_response, 201, {"item": item})
 
             if path.startswith("/api/v1/items/"):
                 parts = [part for part in path.split("/") if part]
-                if len(parts) == 3 and method == "GET":
-                    return self._response(start_response, 200, {"item": self.service.get_item(household_id, parts[2])})
-                if len(parts) == 4 and parts[3] == "adjustments" and method == "POST":
-                    payload = self._read_json(environ)
-                    item = self.service.adjust_stock(household_id, parts[2], event_type=payload.get("event_type"),
+                if len(parts) == 4 and method == "GET":
+                    return self._response(start_response, 200, {"item": self.service.get_item(household_id, parts[3])})
+                if len(parts) == 5 and parts[4] == "adjustments" and method == "POST":
+                    payload = self._read_object(environ)
+                    item = self.service.adjust_stock(household_id, parts[3], event_type=payload.get("event_type"),
                                                      quantity=payload.get("quantity"), actor_id=actor_id,
                                                      note=payload.get("note"))
                     return self._response(start_response, 200, {"item": item})
@@ -127,22 +147,25 @@ class PantryApplication:
                 return self._response(start_response, 200, {"listings": self.service.list_share_listings(
                     status=query.get("status", ["open"])[0], limit=int(query.get("limit", ["100"])[0])})
             if path == "/api/v1/shares" and method == "POST":
-                payload = self._read_json(environ)
+                payload = self._read_object(environ)
                 listing = self.service.create_share_listing(household_id, payload.get("item_id"),
                     quantity=payload.get("quantity"), pickup_area=payload.get("pickup_area"),
                     notes=payload.get("notes"), actor_id=actor_id)
-                return self._response(start_response, 201, {"listing": listing})
+                return self._response(start_response, 201, {"listing": self._public_share_listing(listing)})
             if path.startswith("/api/v1/shares/") and method == "POST":
                 parts = [part for part in path.split("/") if part]
-                if len(parts) == 4 and parts[3] == "claim":
-                    return self._response(start_response, 200, {"listing": self.service.claim_share_listing(parts[2], household_id, actor_id)})
-                if len(parts) == 4 and parts[3] == "fulfill":
-                    return self._response(start_response, 200, {"listing": self.service.fulfill_share_listing(parts[2], household_id, actor_id)})
-                if len(parts) == 4 and parts[3] == "withdraw":
-                    return self._response(start_response, 200, {"listing": self.service.withdraw_share_listing(parts[2], household_id, actor_id)})
+                if len(parts) == 5 and parts[4] == "claim":
+                    listing = self.service.claim_share_listing(parts[3], household_id, actor_id)
+                    return self._response(start_response, 200, {"listing": self._public_share_listing(listing)})
+                if len(parts) == 5 and parts[4] == "fulfill":
+                    listing = self.service.fulfill_share_listing(parts[3], household_id, actor_id)
+                    return self._response(start_response, 200, {"listing": self._public_share_listing(listing)})
+                if len(parts) == 5 and parts[4] == "withdraw":
+                    listing = self.service.withdraw_share_listing(parts[3], household_id, actor_id)
+                    return self._response(start_response, 200, {"listing": self._public_share_listing(listing)})
 
             if path in {"/api/v1/receipts/preview", "/api/v1/receipts/import"} and method == "POST":
-                payload = self._read_json(environ)
+                payload = self._read_object(environ)
                 parsed = parse_receipt(payload.get("content"), payload.get("format", "json"))
                 if path.endswith("/preview"):
                     return self._response(start_response, 200, {"items": parsed, "count": len(parsed), "committed": False})
