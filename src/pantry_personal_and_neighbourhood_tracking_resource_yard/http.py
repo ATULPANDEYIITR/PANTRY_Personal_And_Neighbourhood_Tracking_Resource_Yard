@@ -145,7 +145,7 @@ class PantryApplication:
 
             if path == "/api/v1/shares" and method == "GET":
                 return self._response(start_response, 200, {"listings": self.service.list_share_listings(
-                    status=query.get("status", ["open"])[0], limit=int(query.get("limit", ["100"])[0])})
+                    status=query.get("status", ["open"])[0], limit=int(query.get("limit", ["100"])[0]))})
             if path == "/api/v1/shares" and method == "POST":
                 payload = self._read_object(environ)
                 listing = self.service.create_share_listing(household_id, payload.get("item_id"),
