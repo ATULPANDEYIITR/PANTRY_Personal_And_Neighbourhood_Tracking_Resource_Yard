@@ -1,19 +1,11 @@
-﻿"""food_waste module for PANTRY_Personal_And_Neighbourhood_Tracking_Resource_Yard.
-
-Project purpose: Helps households track pantry supplies, expiry dates and frequently used ingredients, while optionally sharing surplus food with nearby community groups.
-
-This module is an extension point for the domain capability represented by
-its filename. Keep business rules here and expose stable functions to the
-service layer. Validate inputs at module boundaries.
-"""
+"""Food-waste metrics derived from inventory ledger events."""
 from __future__ import annotations
 
-def validate_payload(payload: dict) -> dict:
-    """Return a defensive copy of a non-empty mapping."""
-    if not isinstance(payload, dict) or not payload:
-        raise ValueError("payload must be a non-empty dictionary")
-    return dict(payload)
+from typing import Any, Iterable
 
-def health_check() -> dict:
-    """Return a minimal status response."""
-    return {"module": "food_waste", "status": "ok"}
+
+def summarize_food_waste(events: Iterable[dict[str, Any]]) -> dict[str, float | int]:
+    rows = [event for event in events if event.get("event_type") == "wasted"]
+    quantity = sum(max(0.0, -float(event.get("quantity_delta", 0))) for event in rows)
+    value = sum(max(0.0, -float(event.get("quantity_delta", 0))) * max(0.0, float(event.get("unit_cost", 0))) for event in rows)
+    return {"waste_events": len(rows), "wasted_quantity": round(quantity, 3), "estimated_waste_value": round(value, 2)}

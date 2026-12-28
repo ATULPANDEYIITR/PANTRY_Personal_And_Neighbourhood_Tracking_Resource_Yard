@@ -1,19 +1,11 @@
-﻿"""household_sharing module for PANTRY_Personal_And_Neighbourhood_Tracking_Resource_Yard.
-
-Project purpose: Helps households track pantry supplies, expiry dates and frequently used ingredients, while optionally sharing surplus food with nearby community groups.
-
-This module is an extension point for the domain capability represented by
-its filename. Keep business rules here and expose stable functions to the
-service layer. Validate inputs at module boundaries.
-"""
+"""Neighbourhood-safe projections for household surplus listings."""
 from __future__ import annotations
 
-def validate_payload(payload: dict) -> dict:
-    """Return a defensive copy of a non-empty mapping."""
-    if not isinstance(payload, dict) or not payload:
-        raise ValueError("payload must be a non-empty dictionary")
-    return dict(payload)
+from typing import Any
 
-def health_check() -> dict:
-    """Return a minimal status response."""
-    return {"module": "household_sharing", "status": "ok"}
+PUBLIC_LISTING_FIELDS = ("id", "item_name", "quantity", "unit", "pickup_area", "status", "created_at")
+
+
+def public_listing(listing: dict[str, Any]) -> dict[str, Any]:
+    """Return only fields intended for a shared neighbourhood listing."""
+    return {field: listing[field] for field in PUBLIC_LISTING_FIELDS if field in listing}
