@@ -19,4 +19,5 @@ dist/
 build/
 *.egg-info/
 .coverage
+.runtime-requirements.txt
 htmlcov/

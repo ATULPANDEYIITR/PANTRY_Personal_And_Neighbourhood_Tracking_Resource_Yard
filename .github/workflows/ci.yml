@@ -35,8 +35,10 @@ jobs:
         run: python -m compileall -q src app tests
       - name: Lint application and tests
         run: ruff check --select E4,E7,E9,F src app tests
-      - name: Audit installed dependencies
-        run: pip-audit
+      - name: Export application runtime dependencies
+        run: python scripts/export_runtime_requirements.py --output /tmp/pantry-runtime-requirements.txt
+      - name: Audit application runtime dependencies
+        run: pip-audit --requirement /tmp/pantry-runtime-requirements.txt
 
   docker:
     name: Build container image

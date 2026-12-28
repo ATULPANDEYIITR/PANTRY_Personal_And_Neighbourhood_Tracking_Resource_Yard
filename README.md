@@ -99,10 +99,11 @@ python -m pip install -e ".[dev]"
 python -m pytest -q
 python -m compileall -q src app tests
 ruff check --select E4,E7,E9,F src app tests
-pip-audit
+python scripts/export_runtime_requirements.py --output .runtime-requirements.txt
+pip-audit --requirement .runtime-requirements.txt
 \`\`\`
 
-The GitHub Actions workflow runs tests on Python 3.10–3.13, compiles the packages, performs lint and dependency checks, and builds the Docker image. A passing test suite does not by itself establish production security; review [security](SECURITY.md) and [operations](docs/operations.md).
+The GitHub Actions workflow runs tests on Python 3.10–3.13, compiles the packages, performs lint and audits the application runtime dependency set (not the runner's CI tooling), and builds the Docker image. A passing test suite does not by itself establish production security; review [security](SECURITY.md) and [operations](docs/operations.md).
 
 ## Deployment
 

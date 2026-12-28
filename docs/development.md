@@ -18,7 +18,8 @@ On Windows PowerShell, activate with \`.venv\\Scripts\\Activate.ps1\`.
 python -m pytest -q
 python -m compileall -q src app tests
 ruff check --select E4,E7,E9,F src app tests
-pip-audit
+python scripts/export_runtime_requirements.py --output .runtime-requirements.txt
+pip-audit --requirement .runtime-requirements.txt
 \`\`\`
 
 The tests use temporary SQLite databases. They do not require production credentials or live third-party services.
