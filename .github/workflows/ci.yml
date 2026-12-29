@@ -40,6 +40,22 @@ jobs:
       - name: Audit application runtime dependencies
         run: pip-audit --requirement /tmp/pantry-runtime-requirements.txt
 
+
+  frontend:
+    name: Validate browser application
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check browser JavaScript syntax
+        run: |
+          node --check web/assets/app.js
+          node --check web/sw.js
+      - name: Validate web app manifest
+        run: python -m json.tool web/manifest.webmanifest > /dev/null
+
   docker:
     name: Build container image
     runs-on: ubuntu-latest
