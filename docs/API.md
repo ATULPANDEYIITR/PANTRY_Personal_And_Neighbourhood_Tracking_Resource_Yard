@@ -144,3 +144,22 @@ A valid response is:
 An invalid chain returns \`valid=false\`, the number of preceding events checked, the first invalid event ID, and a machine-readable reason: \`sequence_mismatch\`, \`previous_hash_mismatch\`, or \`event_hash_mismatch\`. An empty audit history is valid with zero events checked.
 
 The database migration assigns sequence numbers and hashes to existing audit events. Database triggers reject \`UPDATE\` and \`DELETE\` statements against \`audit_events\`. These controls make casual or accidental modification detectable, but they do not protect against an administrator who can rewrite the database file and recompute the entire chain. For stronger non-repudiation, anchor signed hashes outside the host.
+
+
+## Household share management
+
+The public share feed does not expose a recipient's claimed listings or a donor's private listing management view. Two household-authenticated routes provide these views without returning internal household IDs, item IDs, claimant IDs, or private notes.
+
+### List shares claimed by this household
+
+\`GET /api/v1/shares/claimed?limit=100\`
+
+Returns reserved share listings where the authenticated \`X-Household-ID\` is the claimant. The response is an allow-listed public projection with listing ID, item name, quantity, unit, pickup area, status and creation time.
+
+### List this household's own listings
+
+\`GET /api/v1/shares/mine?limit=100\`
+
+Returns listings created by the authenticated household, including their current state. The same restricted projection is used; donor notes and internal identifiers are not returned. The donor may withdraw an open or reserved listing using the existing \`POST /api/v1/shares/{listing_id}/withdraw\` route.
+
+The browser workspace uses these endpoints to keep open offers, claims and donor listings as separate views.

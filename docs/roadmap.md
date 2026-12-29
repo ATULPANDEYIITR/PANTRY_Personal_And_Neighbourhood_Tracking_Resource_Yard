@@ -15,7 +15,7 @@
 
 1. PostgreSQL repository implementation and migration test strategy for multi-host operation.
 2. Individual user identity, household membership, invitations, and roles (owner, member, read-only, moderator).
-3. Web frontend with accessible inventory, expiry, sharing and analytics screens.
+3. Browser experience refinements, accessibility audits and end-to-end interaction coverage.
 4. Notifications through an explicitly configured email/push provider with user consent.
 5. Optional OCR integration behind a provider interface, with confidence scores and human review before import.
 6. Rate limiting, structured metrics, OpenTelemetry traces, and external error reporting.
@@ -48,3 +48,18 @@ No provider integration, frontend, ML model, or production deployment should be 
 18. SBOM generation, code scanning, secret scanning, and pinned CI actions.
 19. Scheduled backup verification, recovery drills, and documented RPO/RTO targets.
 20. Analytics for category-level waste trends and household inventory turnover.
+
+
+## Delivered in the browser workspace development branch
+
+- Responsive browser app shell served from the existing WSGI origin.
+- Light/dark themes, mobile navigation, accessible keyboard shortcuts, and status/toast feedback.
+- Inventory search, status filters, add-item and stock-adjustment workflows.
+- Expiry planner with selectable reporting horizons and stock-waste recording.
+- Neighbourhood shelf with open listings, household claim management, donor listings and withdrawal.
+- Analytics panels using household inventory and recorded stock-movement data.
+- CSV inventory export and receipt preview/import through existing backend endpoints.
+- Static app manifest, SVG identity asset and static-only service-worker caching.
+- Static path allow-list, Content Security Policy, and web/API integration tests.
+
+The application shell is not a full offline inventory client. No API data is cached and no third-party notification, OCR or product lookup provider is enabled.

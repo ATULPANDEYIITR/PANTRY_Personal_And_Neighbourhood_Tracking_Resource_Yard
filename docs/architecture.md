@@ -54,3 +54,10 @@ SQLite WAL improves single-host reader/writer behaviour, but does not turn a loc
 The v2 migration adds sequence, \`previous_hash\`, and \`event_hash\` fields and backfills existing records in deterministic per-household order. New events append to their household chain. UPDATE and DELETE triggers reject ordinary mutations of \`audit_events\`. The verification use case checks contiguous sequence numbers, previous-hash links, and SHA-256 digests.
 
 The chain is tamper-evident, not a remote trust anchor. A database administrator who can replace the database file can remove triggers and recompute hashes. Stronger non-repudiation requires external signed or immutable hash anchoring.
+
+
+## Browser workspace
+
+The static web client lives under \`web/\` and is served by an explicit path allow-list in \`web_ui.py\`. It is mounted by the existing WSGI boundary and continues to call the same household-scoped JSON API. No second application server or frontend runtime is required.
+
+The workspace stores the household ID and bearer token in tab-scoped session storage, not persistent local storage. The service worker caches only the known static app shell; API endpoints are excluded from cache handling. Static responses include a same-origin Content Security Policy, no-sniff and frame-denial headers. \`PANTRY_WEB_ROOT\` selects the static asset directory for container or custom deployments.
