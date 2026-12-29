@@ -16,14 +16,18 @@ Do not publish credentials, household records, exploit details, or personal info
 - Optional service-wide administrator token; it is privileged and must not be shared with ordinary clients.
 - Bounded HTTP request bodies, strict schema validation, safe public share projections, and non-cacheable JSON responses.
 - Audit records for inventory and sharing mutations.
-- Per-household audit sequence numbers and SHA-256 hash chaining.
-- Database triggers that reject ordinary UPDATE and DELETE statements against audit events.
-- A household-scoped verification endpoint that checks ordering, linkage, and event digests.
 
 ## Operational requirements
 
-Run with PANTRY_ENV=production and configure a unique high-entropy token for each household. Keep tokens in a secret manager. Serve through HTTPS, restrict network ingress, rotate tokens after suspected exposure, and secure database files, logs and backups. Never commit .env, production secrets, real household records or backup files.
+Run with \`PANTRY_ENV=production\` and configure a unique high-entropy token for each household. Keep tokens in a secret manager. Serve through HTTPS, restrict network ingress, rotate tokens after suspected exposure, and secure database files, logs and backups. Never commit \`.env\`, production secrets, real household records or backup files.
 
 ## Known limitations
 
-The audit chain provides in-database tamper evidence, not cryptographic non-repudiation. A privileged actor with direct database-file access can remove triggers and recompute the chain; signed or immutable off-host anchoring is not yet implemented. The application does not include individual-user authentication, role-based permissions, built-in rate limiting, encryption at rest, or a multi-host database. SQLite data must be protected by host and volume permissions. A service-wide PANTRY_API_TOKEN is an administrator credential with access across households.
+The current release does not include individual-user authentication, role-based permissions, built-in rate limiting, encryption at rest, or a multi-host database. SQLite data must be protected by host and volume permissions. A service-wide \`PANTRY_API_TOKEN\` is an administrator credential with access across households.
+
+
+## Audit-chain security boundary
+
+PANTRY now assigns each audit event a per-household sequence number and SHA-256 hash linked to the preceding event. Database triggers reject ordinary UPDATE and DELETE statements, and a household-scoped verification endpoint checks sequence continuity, linkage, and event digests.
+
+This provides application-level tamper evidence, not cryptographic non-repudiation. A privileged actor with direct database-file access can remove triggers and recompute the chain. Signed or immutable off-host anchoring is not yet implemented.
