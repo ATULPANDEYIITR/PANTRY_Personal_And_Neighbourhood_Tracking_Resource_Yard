@@ -237,6 +237,35 @@ class PantryService:
         return [{key: row[key] for key in ("id", "item_name", "quantity", "unit", "pickup_area", "status", "created_at")}
                 for row in rows]
 
+    def list_claimed_share_listings(self, household_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
+        """List reserved neighbourhood shares claimed by the selected household."""
+        household_id = normalize_household_id(household_id)
+        if not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        with self.database.transaction(immediate=False) as connection:
+            rows = connection.execute(
+                """SELECT * FROM share_listings
+                   WHERE claimed_by_household_id = ? AND status = 'reserved'
+                   ORDER BY updated_at DESC LIMIT ?""",
+                (household_id, limit),
+            ).fetchall()
+        fields = ("id", "item_name", "quantity", "unit", "pickup_area", "status", "created_at")
+        return [{field: row[field] for field in fields} for row in rows]
+
+    def list_household_share_listings(self, household_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
+        """List the selected household's own share listings, without private notes."""
+        household_id = normalize_household_id(household_id)
+        if not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        with self.database.transaction(immediate=False) as connection:
+            rows = connection.execute(
+                """SELECT * FROM share_listings WHERE household_id = ?
+                   ORDER BY updated_at DESC LIMIT ?""",
+                (household_id, limit),
+            ).fetchall()
+        fields = ("id", "item_name", "quantity", "unit", "pickup_area", "status", "created_at")
+        return [{field: row[field] for field in fields} for row in rows]
+
     def claim_share_listing(self, listing_id: str, claimant_household_id: str,
                             actor_id: str = "api-client") -> dict[str, Any]:
         claimant = normalize_household_id(claimant_household_id)

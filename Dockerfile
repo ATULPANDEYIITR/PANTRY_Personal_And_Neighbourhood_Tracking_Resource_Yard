@@ -4,12 +4,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PANTRY_ENV=production \
     PANTRY_HOST=0.0.0.0 \
-    PANTRY_DATABASE_PATH=/app/data/pantry.sqlite3
+    PANTRY_DATABASE_PATH=/app/data/pantry.sqlite3 \
+    PANTRY_WEB_ROOT=/app/web
 
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY app ./app
+COPY web ./web
 RUN python -m pip install --no-cache-dir --upgrade pip \
     && python -m pip install --no-cache-dir ".[server]" \
     && groupadd --system pantry \

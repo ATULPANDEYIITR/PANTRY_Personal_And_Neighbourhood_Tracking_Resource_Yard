@@ -2,7 +2,7 @@
 
 PANTRY is a Python application for household pantry inventory, stock movements, expiry monitoring, food-waste reporting, receipt imports, and neighbourhood surplus-food sharing.
 
-> Current delivery: a persistent database-backed API and domain service. A browser frontend, third-party receipt OCR, push notifications, and enterprise identity are not included.
+> Current delivery: a database-backed household API and a responsive browser workspace for inventory, expiry planning, neighbourhood sharing, insights, and audit verification. Third-party receipt OCR, push notifications, and enterprise identity are not included.
 
 ## Capabilities
 
@@ -14,7 +14,9 @@ PANTRY is a Python application for household pantry inventory, stock movements, 
 - CSV and JSON receipt parsing with strict field validation, preview-before-import, and bounded row/file sizes. No OCR provider is configured.
 - Household analytics for stock levels, low stock, expiry, consumption, and waste.
 - Audit events for inventory and sharing mutations.
-- JSON HTTP API, bearer-token protection, per-household tokens, request-size limits, and consistent error responses.
+- Responsive browser workspace with mobile navigation, light/dark themes, inventory actions, expiry planner, community share management, live analytics, receipt preview/import, CSV export, and audit verification.
+- Installable browser app shell with an app manifest and static-asset caching; API responses and credentials are never placed in the service-worker cache.
+- JSON HTTP API, bearer-token protection, per-household tokens, request-size limits, static-asset allow-listing, Content Security Policy, and consistent error responses.
 
 ## Requirements
 
@@ -73,6 +75,8 @@ All API routes return JSON. Household routes require \`X-Household-ID\` and, whe
 | GET | \`/api/v1/analytics?period_days=30\` | Household inventory and waste metrics |
 | GET | \`/api/v1/audit\` | Recent household audit events |
 | GET, POST | \`/api/v1/shares\` | Read the public listing projection or create a listing |
+| GET | \`/api/v1/shares/claimed\` | List shares reserved by the selected household |
+| GET | \`/api/v1/shares/mine\` | List shares created by the selected household |
 | POST | \`/api/v1/shares/{id}/claim\` | Reserve an open listing for another household |
 | POST | \`/api/v1/shares/{id}/fulfill\` | Transfer the reserved quantity into recipient inventory |
 | POST | \`/api/v1/shares/{id}/withdraw\` | Withdraw an open/reserved listing and restore stock to the donor |
@@ -121,7 +125,12 @@ src/pantry_personal.../      Application package
   http.py                    JSON WSGI API
   receipt_import.py          CSV/JSON receipt parsing
   schemas.py                 Input validation
-  service.py                 Inventory and sharing use cases
+  service.py                 Inventory, sharing and audit use cases
+  web_ui.py                  Allow-listed browser asset serving
+web/                         Responsive browser workspace and static app shell
+  assets/                    Browser CSS, JavaScript and icon
+  manifest.webmanifest       Installable app metadata
+  sw.js                      Static-only service worker
 tests/                       Unit and API integration tests
 .github/workflows/           GitHub Actions CI
 Dockerfile                   Non-root application image
@@ -149,3 +158,19 @@ MIT. See [LICENSE](LICENSE).
 Each household's audit events have a monotonically increasing sequence and a SHA-256 digest linked to the prior event. Database triggers reject ordinary UPDATE and DELETE statements. The GET /api/v1/audit/verify endpoint checks sequence continuity, previous-hash linkage, and event digests. The schema migration backfills existing audit events without discarding history.
 
 This is tamper-evident application-level integrity, not cryptographic non-repudiation. An administrator who can directly alter the database file and recompute the chain can bypass in-database controls. Stronger guarantees require signed or immutable off-host audit anchoring. See docs/API.md, docs/architecture.md, and docs/operations.md.
+
+
+## Browser workspace
+
+PANTRY includes a responsive browser workspace served by the existing WSGI application at \`/\` (or \`/app\`). It uses the current backend and does not use seeded or hardcoded inventory data.
+
+- Connect with a household ID and optional bearer token.
+- Manage inventory lots and record restock, consumption, waste, and corrections.
+- Review expiry groups and select the planning horizon.
+- Browse open community shares, view household claims, complete collections, and withdraw your own listings.
+- Preview CSV/JSON receipt imports before committing the batch.
+- View inventory value, category mix, consumption, waste and audit-chain integrity.
+- Switch between light and dark appearance; the shell is responsive on mobile.
+- On HTTPS origins, the browser may install the application shell. The service worker only caches allow-listed static assets. API requests are always network-only.
+
+See [the web workspace guide](docs/web-ui.md) for setup, connection and browser security details. Static web files can be located with \`PANTRY_WEB_ROOT\`; the Docker image sets it to \`/app/web\`.

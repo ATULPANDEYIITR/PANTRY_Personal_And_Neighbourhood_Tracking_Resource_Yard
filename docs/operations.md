@@ -62,3 +62,15 @@ curl -H "X-Household-ID: household-001" -H "Authorization: Bearer $PANTRY_TOKEN"
 In unauthenticated local development, the Authorization header can be omitted. A valid result reports \`valid=true\` and the number of checked events. Investigate a false result before relying on downstream audit reports. The endpoint identifies the first invalid event and a reason code.
 
 The audit chain is an in-database tamper-evidence control. Protect the database and backups with host permissions, encrypt off-host backups, and use an external immutable or signed hash anchor when a stronger audit trust boundary is required.
+
+
+## Browser workspace
+
+The browser workspace is served by the same application origin:
+
+- Open \`/\` or \`/app\` after starting the PANTRY service.
+- In local development, enter a household ID. Add a household token when token authentication is configured.
+- In production, place the service behind HTTPS and configure unique household tokens. Browser credentials are retained only for the current tab session.
+- Set \`PANTRY_WEB_ROOT\` when the \`web/\` directory is not located at the default repository path. The Docker image uses \`/app/web\`.
+
+The optional service worker is registered only on HTTPS origins. It caches only the versioned static app shell and never intercepts \`/api/\` requests. Offline mode is therefore limited to loading the application shell; inventory data and mutations require a live API connection.

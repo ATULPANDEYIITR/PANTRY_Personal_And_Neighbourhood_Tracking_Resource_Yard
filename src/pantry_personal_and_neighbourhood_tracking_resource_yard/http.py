@@ -12,6 +12,7 @@ from .database import Database
 from .receipt_import import parse_receipt
 from .security import valid_bearer_token
 from .service import ConflictError, NotFoundError, PantryService
+from .web_ui import load_web_asset
 
 logger = logging.getLogger("pantry.api")
 
@@ -83,6 +84,27 @@ class PantryApplication:
     def __call__(self, environ: dict[str, Any], start_response: Callable) -> list[bytes]:
         method = environ.get("REQUEST_METHOD", "GET").upper()
         path = environ.get("PATH_INFO", "/")
+        if method == "GET":
+            asset = load_web_asset(path)
+            if asset is not None:
+                body, content_type = asset
+                headers = [
+                    ("Content-Type", content_type),
+                    ("Content-Length", str(len(body))),
+                    ("Cache-Control", "no-cache"),
+                    ("X-Content-Type-Options", "nosniff"),
+                    ("X-Frame-Options", "DENY"),
+                    ("Referrer-Policy", "no-referrer"),
+                    ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+                    ("Content-Security-Policy",
+                     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                     "connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"),
+                ]
+                if path == "/sw.js":
+                    headers.append(("Service-Worker-Allowed", "/"))
+                start_response("200 OK", headers)
+                return [body]
+
         if method == "GET" and path == "/health":
             try:
                 return self._response(start_response, 200, {"status": "ok", **self.database.health()})
@@ -144,6 +166,14 @@ class PantryApplication:
 
             if method == "GET" and path == "/api/v1/audit":
                 return self._response(start_response, 200, {"events": self.service.audit_events(
+                    household_id, limit=int(query.get("limit", ["100"])[0]))})
+
+            if path == "/api/v1/shares/claimed" and method == "GET":
+                return self._response(start_response, 200, {"listings": self.service.list_claimed_share_listings(
+                    household_id, limit=int(query.get("limit", ["100"])[0]))})
+
+            if path == "/api/v1/shares/mine" and method == "GET":
+                return self._response(start_response, 200, {"listings": self.service.list_household_share_listings(
                     household_id, limit=int(query.get("limit", ["100"])[0]))})
 
             if path == "/api/v1/shares" and method == "GET":

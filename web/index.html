@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f7f1"><meta name="description" content="A thoughtful workspace for household inventory, expiry planning, food-waste insights and neighbourhood sharing.">
+<title>PANTRY | Your household, in rhythm</title>
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/assets/app.css"><script src="/assets/app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main-content">Skip to content</a>
+<div class="app-shell">
+<aside class="sidebar" id="sidebar" aria-label="Main navigation">
+<a class="brand-lockup" href="/" aria-label="PANTRY home"><span class="brand-mark"><svg viewBox="0 0 48 48" fill="none"><path d="M24 4.5c-8.9 0-16.1 7.2-16.1 16.1 0 11.7 16.1 22.9 16.1 22.9s16.1-11.2 16.1-22.9C40.1 11.7 32.9 4.5 24 4.5Z" fill="currentColor"/><path d="M24.1 33.4c-5.8-5.1-6.9-11.1-3.5-17.7 5.3 2.1 8.3 5.8 8.2 10.1-.1 3.3-1.7 5.8-4.7 7.6Z" fill="#F7F8F2"/><path d="M24.2 32.4c-.4-5.4 1.5-9.4 5.8-12" stroke="#F7F8F2" stroke-width="1.8" stroke-linecap="round"/></svg></span><span class="brand-copy"><strong>PANTRY</strong><small>good food, well kept</small></span></a>
+<div class="sidebar-section-label">WORKSPACE</div>
+<nav class="primary-nav">
+<button class="nav-link is-active" data-view="overview"><span class="nav-icon">▦</span><span>Overview</span><span class="nav-dot"></span></button>
+<button class="nav-link" data-view="inventory"><span class="nav-icon">◇</span><span>My inventory</span></button>
+<button class="nav-link" data-view="expiry"><span class="nav-icon">◷</span><span>Expiry planner</span><span class="nav-count" id="expiry-nav-count">—</span></button>
+<button class="nav-link" data-view="community"><span class="nav-icon">◎</span><span>Neighbourhood</span></button>
+<button class="nav-link" data-view="insights"><span class="nav-icon">⌁</span><span>Insights</span></button>
+<button class="nav-link" data-view="activity"><span class="nav-icon">▤</span><span>Activity & trust</span></button>
+</nav>
+<div class="sidebar-spacer"></div>
+<div class="sidebar-tip"><span class="tip-spark">✦</span><strong>Small habits, less waste.</strong><p>Keep an eye on what you have. Make the most of what you buy.</p><span class="tip-leaf">✳</span></div>
+<button class="nav-link settings-link" data-action="settings"><span class="nav-icon">⚙</span><span>Household settings</span></button>
+<div class="sidebar-footer"><span class="status-pip"></span><span>Private household workspace</span></div>
+</aside>
+<div class="mobile-scrim" id="mobile-scrim" hidden></div>
+<main class="main-shell" id="main-content">
+<header class="topbar"><div class="topbar-leading"><button class="icon-button mobile-menu" data-action="menu" aria-label="Open navigation" aria-expanded="false">☰</button><div class="breadcrumb"><span>Workspace</span><b>/</b><strong id="breadcrumb-current">Overview</strong></div></div>
+<div class="topbar-actions"><label class="global-search"><span>⌕</span><input id="global-search" type="search" placeholder="Find an item..." aria-label="Search inventory"><kbd>/</kbd></label><button class="icon-button" data-action="refresh" aria-label="Refresh dashboard" title="Refresh">↻</button><button class="icon-button" data-action="theme" aria-label="Toggle colour theme" title="Toggle theme">◐</button><button class="household-chip" data-action="settings" title="Manage household connection"><span class="avatar-orb" id="avatar-orb">P</span><span class="household-chip-copy"><small>CONNECTED AS</small><strong id="household-label">Not connected</strong></span><span>⌄</span></button></div></header>
+<section class="page-wrap" id="page-content" aria-live="polite" aria-busy="false"><div class="boot-loader"><span class="loader-ring"></span><span>Preparing your pantry...</span></div></section>
+<footer class="page-footer"><span>PANTRY <b>•</b> thoughtful food management</span><span>Built for homes and neighbourhoods <span class="footer-heart">♥</span></span></footer>
+</main></div><div id="modal-root"></div><div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+</body></html>
