@@ -120,3 +120,27 @@ Errors use \`{ "error": { "code": "...", "message": "..." } }\`.
 | 415 | Request body is not \`application/json\` |
 | 500 | Unexpected server error; details remain in server logs |
 | 503 | Database health check failed |
+
+
+## Audit integrity verification
+
+### Verify the audit chain
+
+\`GET /api/v1/audit/verify\`
+
+The endpoint verifies the complete audit chain for the selected household. It checks that sequence numbers are contiguous from 1, each \`previous_hash\` matches the preceding \`event_hash\`, and each \`event_hash\` matches the canonical SHA-256 digest. Authentication and household scoping are identical to the other private audit routes.
+
+A valid response is:
+
+\`\`\`json
+{
+  "valid": true,
+  "events_checked": 12,
+  "first_invalid_event_id": null,
+  "reason": null
+}
+\`\`\`
+
+An invalid chain returns \`valid=false\`, the number of preceding events checked, the first invalid event ID, and a machine-readable reason: \`sequence_mismatch\`, \`previous_hash_mismatch\`, or \`event_hash_mismatch\`. An empty audit history is valid with zero events checked.
+
+The database migration assigns sequence numbers and hashes to existing audit events. Database triggers reject \`UPDATE\` and \`DELETE\` statements against \`audit_events\`. These controls make casual or accidental modification detectable, but they do not protect against an administrator who can rewrite the database file and recompute the entire chain. For stronger non-repudiation, anchor signed hashes outside the host.

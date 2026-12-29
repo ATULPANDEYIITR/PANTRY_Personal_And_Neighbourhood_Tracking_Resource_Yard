@@ -1,11 +1,13 @@
 """Transactional PANTRY application services backed by SQLite."""
 from __future__ import annotations
 
+import hmac
 import json
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable
 from uuid import uuid4
 
+from .audit_integrity import event_digest
 from .database import Database
 from .models import ProjectRecord
 from .schemas import normalize_adjustment, normalize_household_id, normalize_item_payload, normalize_quantity
@@ -32,12 +34,31 @@ class PantryService:
     @staticmethod
     def _audit(connection: Any, household_id: str, actor_id: str, action: str,
                resource_type: str, resource_id: str, details: dict[str, Any] | None = None) -> None:
+        previous = connection.execute(
+            """SELECT sequence, event_hash FROM audit_events
+               WHERE household_id = ? ORDER BY sequence DESC LIMIT 1""",
+            (household_id,),
+        ).fetchone()
+        sequence = int(previous["sequence"]) + 1 if previous else 1
+        previous_hash = str(previous["event_hash"]) if previous else ""
+        event = {
+            "id": str(uuid4()),
+            "household_id": household_id,
+            "actor_id": actor_id,
+            "action": action,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "details_json": json.dumps(details or {}, separators=(",", ":"), sort_keys=True),
+            "created_at": utc_now(),
+        }
+        digest = event_digest(event, sequence, previous_hash)
         connection.execute(
             """INSERT INTO audit_events
-               (id, household_id, actor_id, action, resource_type, resource_id, details_json, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (str(uuid4()), household_id, actor_id, action, resource_type, resource_id,
-             json.dumps(details or {}, separators=(",", ":"), sort_keys=True), utc_now()),
+               (id, household_id, actor_id, action, resource_type, resource_id, details_json,
+                created_at, sequence, previous_hash, event_hash)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (event["id"], household_id, actor_id, action, resource_type, resource_id,
+             event["details_json"], event["created_at"], sequence, previous_hash, digest),
         )
 
     @staticmethod
@@ -340,7 +361,7 @@ class PantryService:
             raise ValueError("limit must be between 1 and 200")
         with self.database.transaction(immediate=False) as connection:
             rows = connection.execute(
-                "SELECT * FROM audit_events WHERE household_id = ? ORDER BY created_at DESC LIMIT ?",
+                "SELECT * FROM audit_events WHERE household_id = ? ORDER BY sequence DESC LIMIT ?",
                 (household_id, limit),
             ).fetchall()
         result = []
@@ -350,6 +371,53 @@ class PantryService:
             result.append(event)
         return result
 
+
+    def verify_audit_chain(self, household_id: str) -> dict[str, Any]:
+        """Verify event ordering, linkage, and canonical digests for one household."""
+        household_id = normalize_household_id(household_id)
+        with self.database.transaction(immediate=False) as connection:
+            rows = connection.execute(
+                "SELECT * FROM audit_events WHERE household_id = ? ORDER BY sequence ASC",
+                (household_id,),
+            ).fetchall()
+
+        expected_sequence = 1
+        previous_hash = ""
+        checked = 0
+        for row in rows:
+            event = dict(row)
+            if event["sequence"] != expected_sequence:
+                return {
+                    "valid": False,
+                    "events_checked": checked,
+                    "first_invalid_event_id": event["id"],
+                    "reason": "sequence_mismatch",
+                }
+            if not hmac.compare_digest(event["previous_hash"], previous_hash):
+                return {
+                    "valid": False,
+                    "events_checked": checked,
+                    "first_invalid_event_id": event["id"],
+                    "reason": "previous_hash_mismatch",
+                }
+            expected_hash = event_digest(event, expected_sequence, previous_hash)
+            if not hmac.compare_digest(event["event_hash"], expected_hash):
+                return {
+                    "valid": False,
+                    "events_checked": checked,
+                    "first_invalid_event_id": event["id"],
+                    "reason": "event_hash_mismatch",
+                }
+            previous_hash = event["event_hash"]
+            expected_sequence += 1
+            checked += 1
+
+        return {
+            "valid": True,
+            "events_checked": checked,
+            "first_invalid_event_id": None,
+            "reason": None,
+        }
 
 class ProjectService:
     """Backward-compatible in-memory facade retained for existing scaffold callers."""

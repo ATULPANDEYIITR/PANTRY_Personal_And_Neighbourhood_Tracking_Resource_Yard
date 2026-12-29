@@ -139,6 +139,9 @@ class PantryApplication:
                 return self._response(start_response, 200, self.service.analytics(
                     household_id, period_days=int(query.get("period_days", ["30"])[0])))
 
+            if method == "GET" and path == "/api/v1/audit/verify":
+                return self._response(start_response, 200, self.service.verify_audit_chain(household_id))
+
             if method == "GET" and path == "/api/v1/audit":
                 return self._response(start_response, 200, {"events": self.service.audit_events(
                     household_id, limit=int(query.get("limit", ["100"])[0]))})

@@ -23,3 +23,28 @@
 8. End-to-end tests against a deployed staging environment and load tests against the selected production database.
 
 No provider integration, frontend, ML model, or production deployment should be represented as delivered until it is implemented and verified.
+
+
+## Delivered in the audit-integrity development branch
+
+- Schema v2 migration that preserves and backfills existing audit history.
+- Per-household monotonically increasing audit sequence numbers.
+- Canonical SHA-256 event digests linked to the preceding event.
+- Database triggers that reject ordinary audit-event updates and deletes.
+- Service-level chain verification and GET /api/v1/audit/verify.
+- Regression coverage for valid chains, household isolation, migration backfill, tampering detection, append-only enforcement, and the HTTP verification route.
+
+## Next engineering opportunities
+
+9. Signed off-host audit anchoring for stronger non-repudiation guarantees.
+10. Idempotency keys for safe retried mutation requests and webhook processing.
+11. Household data export, deletion, retention policies, and consent records.
+12. Abuse prevention for public sharing, including rate limits, moderation, and listing reports.
+13. Barcode/GTIN-assisted product entry with explicit source attribution.
+14. Optional PWA/mobile client with offline queues and conflict handling.
+15. OpenAPI schema generation and contract tests for the HTTP interface.
+16. Query-plan review, additional indexes, and measured cache strategy for public feeds.
+17. Structured logs, correlation IDs, OpenTelemetry metrics, and trace export.
+18. SBOM generation, code scanning, secret scanning, and pinned CI actions.
+19. Scheduled backup verification, recovery drills, and documented RPO/RTO targets.
+20. Analytics for category-level waste trends and household inventory turnover.

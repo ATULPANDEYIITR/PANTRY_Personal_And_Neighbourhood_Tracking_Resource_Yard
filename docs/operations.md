@@ -49,3 +49,16 @@ The exact host backup path depends on the configured volume. Restrict access to 
 ## Deployment boundaries
 
 The bundled WSGI application is suitable for a single-host deployment backed by a local persistent volume. SQLite supports local concurrency but is not a shared multi-host database. For multiple app instances, move to PostgreSQL and introduce database connection pooling, managed secrets, per-user identity/roles, rate limiting, structured metrics, and tested disaster recovery. TLS, rate limiting, perimeter controls and user provisioning belong at the reverse proxy/hosting layer in this release.
+
+
+## Audit integrity operations
+
+Verify a household's entire audit chain after a restore, migration, or suspected database modification:
+
+\`\`\`bash
+curl -H "X-Household-ID: household-001" -H "Authorization: Bearer $PANTRY_TOKEN" http://127.0.0.1:8000/api/v1/audit/verify
+\`\`\`
+
+In unauthenticated local development, the Authorization header can be omitted. A valid result reports \`valid=true\` and the number of checked events. Investigate a false result before relying on downstream audit reports. The endpoint identifies the first invalid event and a reason code.
+
+The audit chain is an in-database tamper-evidence control. Protect the database and backups with host permissions, encrypt off-host backups, and use an external immutable or signed hash anchor when a stronger audit trust boundary is required.

@@ -1,0 +1,3 @@
+ALTER TABLE audit_events ADD COLUMN sequence INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE audit_events ADD COLUMN previous_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_events ADD COLUMN event_hash TEXT NOT NULL DEFAULT '';

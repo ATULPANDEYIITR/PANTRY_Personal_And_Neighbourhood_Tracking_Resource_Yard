@@ -125,3 +125,18 @@ def test_share_create_rejects_non_object_json(tmp_path):
     status, payload, _ = call_wsgi(app, "/api/v1/shares", method="POST", payload=[])
     assert status == 400
     assert payload["error"]["code"] == "invalid_request"
+
+
+def test_audit_integrity_verification_endpoint(tmp_path):
+    db = Database(str(tmp_path / "audit-api.sqlite3"))
+    service = PantryService(db)
+    app = PantryApplication(service, db, Settings(database_path=str(tmp_path / "audit-api.sqlite3")))
+    status, created, _ = call_wsgi(
+        app, "/api/v1/items", method="POST",
+        payload={"name": "Rice", "quantity": 2, "unit": "kg"},
+    )
+    assert status == 201
+    status, report, _ = call_wsgi(app, "/api/v1/audit/verify")
+    assert status == 200
+    assert report["valid"] is True
+    assert report["events_checked"] == 1

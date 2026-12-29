@@ -142,3 +142,10 @@ SQLite is appropriate for a single-host deployment with moderate write concurren
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+
+## Audit integrity
+
+Each household's audit events have a monotonically increasing sequence and a SHA-256 digest linked to the prior event. Database triggers reject ordinary UPDATE and DELETE statements. The GET /api/v1/audit/verify endpoint checks sequence continuity, previous-hash linkage, and event digests. The schema migration backfills existing audit events without discarding history.
+
+This is tamper-evident application-level integrity, not cryptographic non-repudiation. An administrator who can directly alter the database file and recompute the chain can bypass in-database controls. Stronger guarantees require signed or immutable off-host audit anchoring. See docs/API.md, docs/architecture.md, and docs/operations.md.

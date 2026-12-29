@@ -47,3 +47,10 @@ Item creation, receipt batch import, stock adjustments, listing reservation, cla
 ## Scaling and consistency
 
 SQLite WAL improves single-host reader/writer behaviour, but does not turn a local database file into a multi-host datastore. Deploy one application service with a durable volume. For horizontal scaling, move persistence to PostgreSQL, then add database-backed identity, per-user roles, connection pooling, rate limiting, observability exports, and a migration/backup strategy.
+
+
+## Audit integrity
+
+The v2 migration adds sequence, \`previous_hash\`, and \`event_hash\` fields and backfills existing records in deterministic per-household order. New events append to their household chain. UPDATE and DELETE triggers reject ordinary mutations of \`audit_events\`. The verification use case checks contiguous sequence numbers, previous-hash links, and SHA-256 digests.
+
+The chain is tamper-evident, not a remote trust anchor. A database administrator who can replace the database file can remove triggers and recompute hashes. Stronger non-repudiation requires external signed or immutable hash anchoring.
