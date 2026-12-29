@@ -1,11 +1,13 @@
 """Transactional PANTRY application services backed by SQLite."""
 from __future__ import annotations
 
+import hmac
 import json
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable
 from uuid import uuid4
 
+from .audit_integrity import event_digest
 from .database import Database
 from .models import ProjectRecord
 from .schemas import normalize_adjustment, normalize_household_id, normalize_item_payload, normalize_quantity
@@ -32,12 +34,31 @@ class PantryService:
     @staticmethod
     def _audit(connection: Any, household_id: str, actor_id: str, action: str,
                resource_type: str, resource_id: str, details: dict[str, Any] | None = None) -> None:
+        previous = connection.execute(
+            """SELECT sequence, event_hash FROM audit_events
+               WHERE household_id = ? ORDER BY sequence DESC LIMIT 1""",
+            (household_id,),
+        ).fetchone()
+        sequence = int(previous["sequence"]) + 1 if previous else 1
+        previous_hash = str(previous["event_hash"]) if previous else ""
+        event = {
+            "id": str(uuid4()),
+            "household_id": household_id,
+            "actor_id": actor_id,
+            "action": action,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "details_json": json.dumps(details or {}, separators=(",", ":"), sort_keys=True),
+            "created_at": utc_now(),
+        }
+        digest = event_digest(event, sequence, previous_hash)
         connection.execute(
             """INSERT INTO audit_events
-               (id, household_id, actor_id, action, resource_type, resource_id, details_json, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (str(uuid4()), household_id, actor_id, action, resource_type, resource_id,
-             json.dumps(details or {}, separators=(",", ":"), sort_keys=True), utc_now()),
+               (id, household_id, actor_id, action, resource_type, resource_id, details_json,
+                created_at, sequence, previous_hash, event_hash)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (event["id"], household_id, actor_id, action, resource_type, resource_id,
+             event["details_json"], event["created_at"], sequence, previous_hash, digest),
         )
 
     @staticmethod
@@ -151,188 +172,194 @@ class PantryService:
         if not 0 <= within_days <= 365:
             raise ValueError("within_days must be between 0 and 365")
         today = date.today()
-        horizon = (today + timedelta(days=within_days)).isoformat()
+        end_date = (today + timedelta(days=within_days)).isoformat()
         with self.database.transaction(immediate=False) as connection:
             rows = connection.execute(
-                """SELECT * FROM pantry_items WHERE household_id = ? AND quantity > 0
-                   AND expires_on IS NOT NULL AND expires_on <= ? ORDER BY expires_on, name""",
-                (household_id, horizon),
+                """SELECT * FROM pantry_items
+                   WHERE household_id = ? AND quantity > 0 AND expires_on IS NOT NULL
+                   AND expires_on <= ? ORDER BY expires_on, name""",
+                (household_id, end_date),
             ).fetchall()
-        report = []
+        result = []
         for row in rows:
             item = dict(row)
-            days_left = (date.fromisoformat(item["expires_on"]) - today).days
-            item["days_until_expiry"] = days_left
-            item["expiry_status"] = "expired" if days_left < 0 else "expires_today" if days_left == 0 else "expiring_soon"
-            report.append(item)
-        return report
+            expiry = date.fromisoformat(item["expires_on"])
+            item["days_until_expiry"] = (expiry - today).days
+            item["expiry_status"] = "expired" if expiry < today else "expires_today" if expiry == today else "expiring_soon"
+            result.append(item)
+        return result
+
+    def analytics(self, household_id: str, *, period_days: int = 30) -> dict[str, Any]:
+        household_id = normalize_household_id(household_id)
+        if not 1 <= period_days <= 365:
+            raise ValueError("period_days must be between 1 and 365")
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=period_days)).isoformat()
+        with self.database.transaction(immediate=False) as connection:
+            summary = connection.execute(
+                """SELECT COUNT(*) AS item_lots, COALESCE(SUM(quantity),0) AS total_quantity,
+                          COALESCE(SUM(quantity * unit_cost),0) AS stock_value,
+                          SUM(CASE WHEN quantity <= low_stock_threshold THEN 1 ELSE 0 END) AS low_stock_lots
+                   FROM pantry_items WHERE household_id = ?""",
+                (household_id,),
+            ).fetchone()
+            expiry_count = connection.execute(
+                """SELECT COUNT(*) FROM pantry_items WHERE household_id = ? AND quantity > 0
+                   AND expires_on IS NOT NULL AND expires_on <= ?""",
+                (household_id, (date.today() + timedelta(days=7)).isoformat()),
+            ).fetchone()[0]
+            events = connection.execute(
+                """SELECT event_type, COALESCE(SUM(ABS(quantity_delta)),0) AS amount,
+                          COALESCE(SUM(ABS(quantity_delta) * unit_cost),0) AS value
+                   FROM inventory_events WHERE household_id = ? AND created_at >= ?
+                   GROUP BY event_type""",
+                (household_id, cutoff),
+            ).fetchall()
+        by_type = {row["event_type"]: dict(row) for row in events}
+        consumed = by_type.get("consumed", {}).get("amount", 0)
+        wasted = by_type.get("wasted", {}).get("amount", 0)
+        wasted_value = by_type.get("wasted", {}).get("value", 0)
+        return {
+            "period_days": period_days,
+            "item_lots": summary["item_lots"],
+            "total_quantity": round(summary["total_quantity"], 3),
+            "stock_value": round(summary["stock_value"], 2),
+            "low_stock_lots": summary["low_stock_lots"] or 0,
+            "expiring_within_7_days": expiry_count,
+            "consumed_quantity": round(consumed, 3),
+            "wasted_quantity": round(wasted, 3),
+            "estimated_waste_value": round(wasted_value, 2),
+        }
 
     def create_share_listing(self, household_id: str, item_id: str, *, quantity: Any,
                              pickup_area: str, notes: str | None = None,
                              actor_id: str = "api-client") -> dict[str, Any]:
         household_id = normalize_household_id(household_id)
         amount = normalize_quantity(quantity)
-        if not isinstance(pickup_area, str) or not pickup_area.strip() or len(pickup_area.strip()) > 120:
-            raise ValueError("pickup_area is required and must be at most 120 characters")
-        if notes is not None and (not isinstance(notes, str) or len(notes) > 500):
-            raise ValueError("notes must be text of at most 500 characters")
-        listing_id = str(uuid4())
-        now = utc_now()
+        if not isinstance(pickup_area, str) or not pickup_area.strip() or len(pickup_area) > 100:
+            raise ValueError("pickup_area must be non-empty text of at most 100 characters")
+        if notes is not None and (not isinstance(notes, str) or len(notes) > 300):
+            raise ValueError("notes must be text of at most 300 characters")
         with self.database.transaction() as connection:
             item = self._item_for_household(connection, item_id, household_id)
-            if item["expires_on"] and item["expires_on"] < date.today().isoformat():
-                raise ConflictError("expired items cannot be offered for sharing")
-            if amount > item["quantity"]:
-                raise ConflictError("share quantity exceeds available stock")
+            if item["expires_on"] and date.fromisoformat(item["expires_on"]) < date.today():
+                raise ConflictError("expired items cannot be shared")
+            if item["quantity"] < amount:
+                raise ConflictError("listing quantity exceeds available stock")
+            now = utc_now()
             connection.execute(
-                "UPDATE pantry_items SET quantity = ?, version = version + 1, updated_at = ? WHERE id = ?",
-                (round(item["quantity"] - amount, 6), now, item_id),
+                "UPDATE pantry_items SET quantity = quantity - ?, version = version + 1, updated_at = ? WHERE id = ?",
+                (amount, now, item_id),
             )
-            item["quantity"] = round(item["quantity"] - amount, 6)
-            self._inventory_event(connection, item=item, event_type="share_reserved", delta=-amount,
-                                  actor_id=actor_id, note="neighbourhood share listing")
+            listing_id = str(uuid4())
             connection.execute(
                 """INSERT INTO share_listings
-                   (id, item_id, household_id, item_name, quantity, unit, pickup_area, notes, status,
-                    claimed_by_household_id, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, ?)""",
-                (listing_id, item_id, household_id, item["name"], amount, item["unit"], pickup_area.strip(), notes, now, now),
+                   (id, item_id, household_id, item_name, quantity, unit, pickup_area, notes,
+                    status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)""",
+                (listing_id, item_id, household_id, item["name"], amount, item["unit"],
+                 pickup_area.strip(), notes.strip() if notes else None, now, now),
             )
+            item["quantity"] -= amount
+            self._inventory_event(connection, item=item, event_type="share_reserved", delta=-amount, actor_id=actor_id, note="surplus listing")
             self._audit(connection, household_id, actor_id, "share.created", "share_listing", listing_id,
-                        {"item_id": item_id, "quantity": amount, "pickup_area": pickup_area.strip()})
+                        {"item_name": item["name"], "quantity": amount, "pickup_area": pickup_area.strip()})
             row = connection.execute("SELECT * FROM share_listings WHERE id = ?", (listing_id,)).fetchone()
         return dict(row)
 
     def list_share_listings(self, *, status: str = "open", limit: int = 100) -> list[dict[str, Any]]:
         if status not in {"open", "reserved", "fulfilled", "withdrawn", "all"}:
-            raise ValueError("invalid share listing status")
+            raise ValueError("status must be open, reserved, fulfilled, withdrawn, or all")
         if not 1 <= limit <= 200:
             raise ValueError("limit must be between 1 and 200")
+        query = "SELECT * FROM share_listings"
+        params: list[Any] = []
+        if status != "all":
+            query += " WHERE status = ?"
+            params.append(status)
+        query += " ORDER BY created_at DESC LIMIT ?"
+        params.append(limit)
         with self.database.transaction(immediate=False) as connection:
-            if status == "all":
-                rows = connection.execute("SELECT * FROM share_listings ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
-            else:
-                rows = connection.execute("SELECT * FROM share_listings WHERE status = ? ORDER BY created_at DESC LIMIT ?", (status, limit)).fetchall()
-        return [{key: row[key] for key in ("id", "item_name", "quantity", "unit", "pickup_area", "status", "created_at")}
-                for row in rows]
+            rows = connection.execute(query, params).fetchall()
+        return [dict(row) for row in rows]
 
-    def claim_share_listing(self, listing_id: str, claimant_household_id: str,
-                            actor_id: str = "api-client") -> dict[str, Any]:
-        claimant = normalize_household_id(claimant_household_id)
+    def claim_share_listing(self, listing_id: str, household_id: str, actor_id: str = "api-client") -> dict[str, Any]:
+        household_id = normalize_household_id(household_id)
         with self.database.transaction() as connection:
-            row = connection.execute("SELECT * FROM share_listings WHERE id = ?", (listing_id,)).fetchone()
-            if row is None:
+            listing = connection.execute("SELECT * FROM share_listings WHERE id = ?", (listing_id,)).fetchone()
+            if listing is None:
                 raise NotFoundError("share listing not found")
-            listing = dict(row)
-            if listing["status"] != "open":
-                raise ConflictError("only open listings can be reserved")
-            if listing["household_id"] == claimant:
+            if listing["household_id"] == household_id:
                 raise ConflictError("a household cannot claim its own listing")
+            if listing["status"] != "open":
+                raise ConflictError("only open listings can be claimed")
+            now = utc_now()
             connection.execute(
                 "UPDATE share_listings SET status = 'reserved', claimed_by_household_id = ?, updated_at = ? WHERE id = ?",
-                (claimant, utc_now(), listing_id),
+                (household_id, now, listing_id),
             )
-            self._audit(connection, listing["household_id"], actor_id, "share.reserved", "share_listing", listing_id,
-                        {"claimant_household_id": claimant})
-            return dict(connection.execute("SELECT * FROM share_listings WHERE id = ?", (listing_id,)).fetchone())
-
-    def fulfill_share_listing(self, listing_id: str, claimant_household_id: str,
-                              actor_id: str = "api-client") -> dict[str, Any]:
-        claimant = normalize_household_id(claimant_household_id)
-        now = utc_now()
-        with self.database.transaction() as connection:
+            self._audit(connection, listing["household_id"], actor_id, "share.claimed", "share_listing", listing_id,
+                        {"claimed_by_household_id": household_id})
             row = connection.execute("SELECT * FROM share_listings WHERE id = ?", (listing_id,)).fetchone()
-            if row is None:
+        return dict(row)
+
+    def fulfill_share_listing(self, listing_id: str, household_id: str, actor_id: str = "api-client") -> dict[str, Any]:
+        household_id = normalize_household_id(household_id)
+        with self.database.transaction() as connection:
+            listing = connection.execute("SELECT * FROM share_listings WHERE id = ?", (listing_id,)).fetchone()
+            if listing is None:
                 raise NotFoundError("share listing not found")
-            listing = dict(row)
-            if listing["status"] != "reserved" or listing["claimed_by_household_id"] != claimant:
+            if listing["status"] != "reserved" or listing["claimed_by_household_id"] != household_id:
                 raise ConflictError("listing must be reserved by this household before fulfilment")
-            source = connection.execute("SELECT * FROM pantry_items WHERE id = ?", (listing["item_id"],)).fetchone()
-            if source is None:
-                raise ConflictError("source pantry item is no longer available")
-            source_item = dict(source)
-            if source_item["expires_on"] and source_item["expires_on"] < date.today().isoformat():
-                raise ConflictError("expired items cannot be transferred")
-            received_id = str(uuid4())
+            recipient_item_id = str(uuid4())
+            now = utc_now()
             connection.execute(
                 """INSERT INTO pantry_items
-                   (id, household_id, name, category, quantity, unit, low_stock_threshold, expires_on,
-                    location, unit_cost, version, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, 1, ?, ?)""",
-                (received_id, claimant, source_item["name"], source_item["category"], listing["quantity"],
-                 listing["unit"], source_item["expires_on"], source_item["unit_cost"], now, now),
+                   (id, household_id, name, category, quantity, unit, low_stock_threshold,
+                    expires_on, location, unit_cost, version, created_at, updated_at)
+                   SELECT ?, ?, name, category, ?, unit, 0, expires_on, NULL, unit_cost, 1, ?, ?
+                   FROM pantry_items WHERE id = ?""",
+                (recipient_item_id, household_id, listing["quantity"], now, now, listing["item_id"]),
             )
-            received_item = {"id": received_id, "household_id": claimant, "unit": listing["unit"], "unit_cost": source_item["unit_cost"]}
-            self._inventory_event(connection, item=received_item, event_type="share_received", delta=listing["quantity"], actor_id=actor_id)
-            connection.execute("UPDATE share_listings SET status = 'fulfilled', updated_at = ? WHERE id = ?", (now, listing_id))
-            self._audit(connection, listing["household_id"], actor_id, "share.fulfilled", "share_listing", listing_id,
-                        {"recipient_household_id": claimant, "quantity": listing["quantity"]})
-            self._audit(connection, claimant, actor_id, "share.received", "pantry_item", received_id,
-                        {"source_listing_id": listing_id, "quantity": listing["quantity"]})
-            return dict(connection.execute("SELECT * FROM share_listings WHERE id = ?", (listing_id,)).fetchone())
+            recipient_item = {
+                "id": recipient_item_id, "household_id": household_id, "unit": listing["unit"],
+                "unit_cost": 0, "quantity": listing["quantity"],
+            }
+            self._inventory_event(connection, item=recipient_item, event_type="share_received",
+                                  delta=listing["quantity"], actor_id=actor_id, note="neighbourhood share received")
+            connection.execute(
+                "UPDATE share_listings SET status = 'fulfilled', updated_at = ? WHERE id = ?",
+                (now, listing_id),
+            )
+            self._audit(connection, household_id, actor_id, "share.fulfilled", "share_listing", listing_id,
+                        {"quantity": listing["quantity"], "donor_household_id": listing["household_id"]})
+            row = connection.execute("SELECT * FROM share_listings WHERE id = ?", (listing_id,)).fetchone()
+        return dict(row)
 
-    def withdraw_share_listing(self, listing_id: str, household_id: str,
-                               actor_id: str = "api-client") -> dict[str, Any]:
-        household = normalize_household_id(household_id)
-        now = utc_now()
+    def withdraw_share_listing(self, listing_id: str, household_id: str, actor_id: str = "api-client") -> dict[str, Any]:
+        household_id = normalize_household_id(household_id)
         with self.database.transaction() as connection:
-            row = connection.execute("SELECT * FROM share_listings WHERE id = ? AND household_id = ?", (listing_id, household)).fetchone()
-            if row is None:
+            listing = connection.execute(
+                "SELECT * FROM share_listings WHERE id = ? AND household_id = ?", (listing_id, household_id)
+            ).fetchone()
+            if listing is None:
                 raise NotFoundError("share listing not found")
-            listing = dict(row)
             if listing["status"] not in {"open", "reserved"}:
                 raise ConflictError("only open or reserved listings can be withdrawn")
-            item = self._item_for_household(connection, listing["item_id"], household)
-            quantity = round(item["quantity"] + listing["quantity"], 6)
-            connection.execute("UPDATE pantry_items SET quantity = ?, version = version + 1, updated_at = ? WHERE id = ?",
-                               (quantity, now, listing["item_id"]))
-            item["quantity"] = quantity
-            self._inventory_event(connection, item=item, event_type="share_released", delta=listing["quantity"],
-                                  actor_id=actor_id, note="share listing withdrawn")
-            connection.execute("UPDATE share_listings SET status = 'withdrawn', claimed_by_household_id = NULL, updated_at = ? WHERE id = ?", (now, listing_id))
-            self._audit(connection, household, actor_id, "share.withdrawn", "share_listing", listing_id,
-                        {"quantity_returned": listing["quantity"]})
-            return dict(connection.execute("SELECT * FROM share_listings WHERE id = ?", (listing_id,)).fetchone())
-
-    def analytics(self, household_id: str, *, period_days: int = 30) -> dict[str, Any]:
-        household_id = normalize_household_id(household_id)
-        if not 1 <= period_days <= 365:
-            raise ValueError("period_days must be between 1 and 365")
-        today = date.today()
-        soon = (today + timedelta(days=7)).isoformat()
-        since = (datetime.now(timezone.utc) - timedelta(days=period_days)).isoformat(timespec="seconds")
-        with self.database.transaction(immediate=False) as connection:
-            rows = connection.execute("SELECT * FROM pantry_items WHERE household_id = ?", (household_id,)).fetchall()
-            events = connection.execute(
-                "SELECT event_type, quantity_delta, unit_cost FROM inventory_events WHERE household_id = ? AND created_at >= ?",
-                (household_id, since),
-            ).fetchall()
-            categories = connection.execute(
-                """SELECT COALESCE(category, 'Uncategorised') AS category, COUNT(*) AS item_lots,
-                   ROUND(SUM(quantity), 3) AS quantity FROM pantry_items WHERE household_id = ?
-                   GROUP BY COALESCE(category, 'Uncategorised') ORDER BY category""", (household_id,)
-            ).fetchall()
-        items = [dict(row) for row in rows]
-        event_rows = [dict(row) for row in events]
-        consumed = sum(-event["quantity_delta"] for event in event_rows if event["event_type"] == "consumed")
-        wasted_events = [event for event in event_rows if event["event_type"] == "wasted"]
-        wasted = sum(-event["quantity_delta"] for event in wasted_events)
-        wasted_value = sum(-event["quantity_delta"] * event["unit_cost"] for event in wasted_events)
-        return {
-            "household_id": household_id,
-            "period_days": period_days,
-            "generated_at": utc_now(),
-            "item_lots": len(items),
-            "total_quantity": round(sum(item["quantity"] for item in items), 3),
-            "estimated_inventory_value": round(sum(item["quantity"] * item["unit_cost"] for item in items), 2),
-            "low_stock_lots": sum(item["quantity"] <= item["low_stock_threshold"] for item in items),
-            "expired_lots": sum(bool(item["expires_on"] and item["expires_on"] < today.isoformat() and item["quantity"] > 0) for item in items),
-            "expiring_within_7_days": sum(bool(item["expires_on"] and today.isoformat() <= item["expires_on"] <= soon and item["quantity"] > 0) for item in items),
-            "consumed_quantity": round(consumed, 3),
-            "wasted_quantity": round(wasted, 3),
-            "estimated_waste_value": round(wasted_value, 2),
-            "category_breakdown": [dict(row) for row in categories],
-        }
+            connection.execute(
+                "UPDATE pantry_items SET quantity = quantity + ?, version = version + 1, updated_at = ? WHERE id = ? AND household_id = ?",
+                (listing["quantity"], utc_now(), listing["item_id"], household_id),
+            )
+            now = utc_now()
+            connection.execute(
+                "UPDATE share_listings SET status = 'withdrawn', claimed_by_household_id = NULL, updated_at = ? WHERE id = ?",
+                (now, listing_id),
+            )
+            item = self._item_for_household(connection, listing["item_id"], household_id)
+            self._inventory_event(connection, item=item, event_type="share_released", delta=listing["quantity"], actor_id=actor_id, note="share withdrawn")
+            self._audit(connection, household_id, actor_id, "share.withdrawn", "share_listing", listing_id,
+                        {"quantity": listing["quantity"]})
+            row = connection.execute("SELECT * FROM share_listings WHERE id = ?", (listing_id,)).fetchone()
+        return dict(row)
 
     def audit_events(self, household_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
         household_id = normalize_household_id(household_id)
@@ -340,7 +367,7 @@ class PantryService:
             raise ValueError("limit must be between 1 and 200")
         with self.database.transaction(immediate=False) as connection:
             rows = connection.execute(
-                "SELECT * FROM audit_events WHERE household_id = ? ORDER BY created_at DESC LIMIT ?",
+                "SELECT * FROM audit_events WHERE household_id = ? ORDER BY sequence DESC LIMIT ?",
                 (household_id, limit),
             ).fetchall()
         result = []
@@ -349,6 +376,53 @@ class PantryService:
             event["details"] = json.loads(event.pop("details_json"))
             result.append(event)
         return result
+
+    def verify_audit_chain(self, household_id: str) -> dict[str, Any]:
+        """Verify event ordering, linkage, and canonical digests for one household."""
+        household_id = normalize_household_id(household_id)
+        with self.database.transaction(immediate=False) as connection:
+            rows = connection.execute(
+                "SELECT * FROM audit_events WHERE household_id = ? ORDER BY sequence ASC",
+                (household_id,),
+            ).fetchall()
+
+        expected_sequence = 1
+        previous_hash = ""
+        checked = 0
+        for row in rows:
+            event = dict(row)
+            if event["sequence"] != expected_sequence:
+                return {
+                    "valid": False,
+                    "events_checked": checked,
+                    "first_invalid_event_id": event["id"],
+                    "reason": "sequence_mismatch",
+                }
+            if not hmac.compare_digest(event["previous_hash"], previous_hash):
+                return {
+                    "valid": False,
+                    "events_checked": checked,
+                    "first_invalid_event_id": event["id"],
+                    "reason": "previous_hash_mismatch",
+                }
+            expected_hash = event_digest(event, expected_sequence, previous_hash)
+            if not hmac.compare_digest(event["event_hash"], expected_hash):
+                return {
+                    "valid": False,
+                    "events_checked": checked,
+                    "first_invalid_event_id": event["id"],
+                    "reason": "event_hash_mismatch",
+                }
+            previous_hash = event["event_hash"]
+            expected_sequence += 1
+            checked += 1
+
+        return {
+            "valid": True,
+            "events_checked": checked,
+            "first_invalid_event_id": None,
+            "reason": None,
+        }
 
 
 class ProjectService:
